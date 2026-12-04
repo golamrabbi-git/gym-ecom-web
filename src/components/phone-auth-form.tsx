@@ -1,12 +1,13 @@
-import { useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { forwardRef, useEffect, useState, type ComponentProps } from 'react'
+import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { Loader2 } from 'lucide-react'
+import { ArrowRight, Check, Eye, EyeOff, Loader2, Phone } from 'lucide-react'
 import { useAuth } from '@/lib/auth-context'
 import { authApi } from '@/lib/endpoints'
-import { errorMessage, fieldErrors } from '@/lib/format'
+import { displayPhone, errorMessage, fieldErrors } from '@/lib/format'
 import type { User } from '@/lib/types'
+import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -34,6 +35,33 @@ const registerSchema = z.object({
 })
 
 type Step = { kind: 'phone' } | { kind: 'login'; phone: string } | { kind: 'register'; phone: string }
+export type AuthStep = Step['kind']
+
+// The password rules, shown as a live checklist while choosing one.
+const PASSWORD_RULES = [
+  { label: '8 or more characters', test: (v: string) => v.length >= 8 },
+  { label: 'A letter', test: (v: string) => /[A-Za-z]/.test(v) },
+  { label: 'A digit', test: (v: string) => /\d/.test(v) },
+]
+
+/** A password box with a show/hide button. */
+const PasswordInput = forwardRef<HTMLInputElement, ComponentProps<'input'>>(function PasswordInput({ className, ...props }, ref) {
+  const [visible, setVisible] = useState(false)
+  return (
+    <div className="relative">
+      <Input ref={ref} type={visible ? 'text' : 'password'} className={cn('pr-12', className)} {...props} />
+      <button
+        type="button"
+        onClick={() => setVisible((v) => !v)}
+        aria-label={visible ? 'Hide password' : 'Show password'}
+        aria-pressed={visible}
+        className="absolute top-1/2 right-1.5 flex size-8 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-graphite"
+      >
+        {visible ? <EyeOff className="size-4 stroke-[1.5]" /> : <Eye className="size-4 stroke-[1.5]" />}
+      </button>
+    </div>
+  )
+})
 
 function FieldError({ message }: { message?: string }) {
   return message ? <p className="text-[13px] text-destructive">{message}</p> : null
@@ -43,10 +71,13 @@ interface Props {
   onSuccess?: (user: User, isNew: boolean) => void
   /** Wording for the final button, e.g. "Continue to checkout". */
   submitLabel?: string
+  /** Told when the form moves between the phone, login and sign-up steps. */
+  onStepChange?: (step: AuthStep) => void
 }
 
-export function PhoneAuthForm({ onSuccess, submitLabel }: Props) {
+export function PhoneAuthForm({ onSuccess, submitLabel, onStepChange }: Props) {
   const [step, setStep] = useState<Step>({ kind: 'phone' })
+  useEffect(() => onStepChange?.(step.kind), [step.kind, onStepChange])
   const back = () => setStep({ kind: 'phone' })
 
   if (step.kind === 'phone') return <PhoneStep onNext={setStep} />
@@ -77,23 +108,26 @@ function PhoneStep({ onNext }: { onNext: (step: Step) => void }) {
     <form onSubmit={handleSubmit(onSubmit)} noValidate className="flex flex-col gap-5">
       <div className="flex flex-col gap-2">
         <Label htmlFor="phone">Phone number</Label>
-        <Input
-          id="phone"
-          type="tel"
-          inputMode="tel"
-          autoComplete="tel"
-          placeholder="01712345678"
-          autoFocus
-         
-          aria-invalid={!!errors.phone}
-          {...register('phone')}
-        />
+        <div className="relative">
+          <Phone className="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 stroke-[1.5] text-muted-foreground" />
+          <Input
+            id="phone"
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel"
+            placeholder="01712345678"
+            autoFocus
+            className="pl-11"
+            aria-invalid={!!errors.phone}
+            {...register('phone')}
+          />
+        </div>
         <FieldError message={errors.phone?.message} />
         <p className="text-[12px] text-muted-foreground">We'll use it for your account and delivery updates.</p>
       </div>
       <Button type="submit" size="lg" className="mt-2 w-full" disabled={isSubmitting}>
-        {isSubmitting && <Loader2 className="animate-spin" />}
         Continue
+        {isSubmitting ? <Loader2 className="animate-spin" /> : <ArrowRight />}
       </Button>
     </form>
   )
@@ -101,14 +135,17 @@ function PhoneStep({ onNext }: { onNext: (step: Step) => void }) {
 
 function PhoneSummary({ phone, onBack, note }: { phone: string; onBack: () => void; note: string }) {
   return (
-    <div className="flex items-center justify-between gap-2 rounded-[10px] border border-border px-4 py-3 text-[14px]">
-      <div className="flex flex-col gap-0.5">
-        <span className="tabular-nums">{phone}</span>
-        <span className="text-[13px] text-muted-foreground">{note}</span>
+    <div className="flex items-center gap-3 rounded-[15px] bg-muted p-3 text-[14px]">
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white">
+        <Phone className="size-4 stroke-[1.5] text-ember" />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span className="font-medium tabular-nums">{displayPhone(phone)}</span>
+        <span className="text-[12px] text-muted-foreground">{note}</span>
       </div>
-      <Button type="button" variant="link" size="sm" onClick={onBack}>
+      <button type="button" onClick={onBack} className="accent-link shrink-0 pr-1 text-[13px]">
         Change
-      </Button>
+      </button>
     </div>
   )
 }
@@ -142,15 +179,7 @@ function LoginStep({ phone, onBack, onSuccess, submitLabel }: StepProps) {
       <PhoneSummary phone={phone} onBack={onBack} note="Welcome back! Enter your password." />
       <div className="flex flex-col gap-2">
         <Label htmlFor="password">Password</Label>
-        <Input
-          id="password"
-          type="password"
-          autoComplete="current-password"
-          autoFocus
-         
-          aria-invalid={!!errors.password}
-          {...register('password')}
-        />
+        <PasswordInput id="password" autoComplete="current-password" autoFocus aria-invalid={!!errors.password} {...register('password')} />
         <FieldError message={errors.password?.message} />
       </div>
       <Button type="submit" size="lg" className="mt-2 w-full" disabled={isSubmitting}>
@@ -169,11 +198,13 @@ function RegisterStep({ phone, onBack, onSuccess, submitLabel }: StepProps) {
     register,
     handleSubmit,
     setError,
-    formState: { errors, isSubmitting },
+    control,
+    formState: { errors, isSubmitting, isSubmitted },
   } = useForm<z.infer<typeof registerSchema>>({
     resolver: zodResolver(registerSchema),
     defaultValues: { name: '', password: '', email: '' },
   })
+  const password = useWatch({ control, name: 'password' })
 
   const onSubmit = async ({ name, password, email }: z.infer<typeof registerSchema>) => {
     try {
@@ -197,22 +228,38 @@ function RegisterStep({ phone, onBack, onSuccess, submitLabel }: StepProps) {
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="new-password">Choose a password</Label>
-        <Input
-          id="new-password"
-          type="password"
-          autoComplete="new-password"
-         
-          aria-invalid={!!errors.password}
-          {...register('password')}
-        />
-        {errors.password ? (
-          <FieldError message={errors.password.message} />
-        ) : (
-          <p className="text-[12px] text-muted-foreground">8 or more characters, with a letter and a digit.</p>
-        )}
+        <PasswordInput id="new-password" autoComplete="new-password" aria-invalid={!!errors.password} {...register('password')} />
+        <ul className="flex flex-wrap gap-x-4 gap-y-1 pt-0.5" aria-label="Password needs">
+          {PASSWORD_RULES.map(({ label, test }) => {
+            const ok = test(password)
+            return (
+              <li
+                key={label}
+                className={cn(
+                  'flex items-center gap-1.5 text-[12px] transition-colors',
+                  ok ? 'text-graphite' : isSubmitted ? 'text-destructive' : 'text-muted-foreground',
+                )}
+              >
+                <span
+                  className={cn(
+                    'flex size-3.5 items-center justify-center rounded-full transition-colors',
+                    ok ? 'bg-ember' : 'border border-current',
+                  )}
+                >
+                  {ok && <Check className="size-2.5 stroke-[3] text-graphite" />}
+                </span>
+                {label}
+              </li>
+            )
+          })}
+        </ul>
+        {/* Errors the checklist doesn't cover, e.g. too long, or one from the API. */}
+        {PASSWORD_RULES.every((r) => r.test(password)) && <FieldError message={errors.password?.message} />}
       </div>
       <div className="flex flex-col gap-2">
-        <Label htmlFor="email">Email (optional)</Label>
+        <Label htmlFor="email">
+          Email <span className="font-normal text-muted-foreground">(optional)</span>
+        </Label>
         <Input id="email" type="email" autoComplete="email" aria-invalid={!!errors.email} {...register('email')} />
         <FieldError message={errors.email?.message} />
       </div>

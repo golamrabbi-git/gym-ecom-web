@@ -122,6 +122,11 @@ export interface Product {
   inStock: boolean
 }
 
+export interface FilterOptions {
+  flavours: { name: string; count: number }[]
+  price: { min: number; max: number } | null
+}
+
 export type ProductSort = 'newest' | 'price_asc' | 'price_desc'
 
 export type CartLineStatus = 'ok' | 'price_changed' | 'insufficient_stock' | 'out_of_stock' | 'unavailable'

@@ -1,22 +1,22 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { SlidersHorizontal, X } from 'lucide-react'
+import { Check, ChevronDown, SlidersHorizontal, X } from 'lucide-react'
 import { catalogApi, type ProductListParams } from '@/lib/endpoints'
-import { errorMessage } from '@/lib/format'
+import { errorMessage, formatTaka } from '@/lib/format'
 import type { CategoryNode, ProductSort } from '@/lib/types'
+import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Pagination } from './pagination'
 import { ProductCard } from './product-card'
 
 const PAGE_SIZE = 24
 const GRID = 'grid grid-cols-2 gap-x-3 gap-y-8 sm:gap-x-5 sm:gap-y-10 md:grid-cols-3'
-const ANY = 'any' // Radix Select can't use an empty value
 const SORTS: { value: ProductSort; label: string }[] = [
   { value: 'newest', label: 'Newest' },
   { value: 'price_asc', label: 'Price: low to high' },
@@ -24,11 +24,20 @@ const SORTS: { value: ProductSort; label: string }[] = [
 ]
 // Filters kept in the URL, so a filtered page can be shared and survives a reload.
 const FILTER_KEYS = ['q', 'category', 'brand', 'flavour', 'minPrice', 'maxPrice', 'inStock'] as const
+// Quick price ranges in taka; only those overlapping the products' price range are offered.
+const PRICE_BANDS: { min?: number; max?: number }[] = [{ max: 3000 }, { min: 3000, max: 6000 }, { min: 6000, max: 10000 }, { min: 10000 }]
+const SHOW_FIRST = 8
 
-const flatten = (nodes: CategoryNode[], depth = 0): { slug: string; title: string; depth: number }[] =>
-  nodes.flatMap((n) => [{ slug: n.slug, title: n.title, depth }, ...flatten(n.children, depth + 1)])
+type Update = (changes: Record<string, string | undefined>) => void
+type Flat = { slug: string; title: string; depth: number; count: number }
+
+const flatten = (nodes: CategoryNode[], depth = 0): Flat[] =>
+  nodes.flatMap((n) => [{ slug: n.slug, title: n.title, depth, count: n.productCount }, ...flatten(n.children, depth + 1)])
 
 const wholeNumber = (v: string | null) => (v && /^\d+$/.test(v) ? Number(v) : undefined)
+
+const bandLabel = ({ min, max }: { min?: number; max?: number }) =>
+  min === undefined ? `Under ${formatTaka(max!)}` : max === undefined ? `${formatTaka(min)}+` : `${formatTaka(min)}–${formatTaka(max)}`
 
 interface Props {
   /** Fixed by the page (category or brand page); its filter is then not shown. */
@@ -40,9 +49,10 @@ interface Props {
 
 export function ProductListing({ category: fixedCategory, brand: fixedBrand, emptyMessage }: Props) {
   const [params, setParams] = useSearchParams()
+  const [sheetOpen, setSheetOpen] = useState(false)
   const get = (key: string) => params.get(key) ?? ''
 
-  const update = (changes: Record<string, string | undefined>) => {
+  const update: Update = (changes) => {
     setParams(
       (prev) => {
         const next = new URLSearchParams(prev)
@@ -78,48 +88,87 @@ export function ProductListing({ category: fixedCategory, brand: fixedBrand, emp
     placeholderData: keepPreviousData,
   })
 
+  // Shared (cached) with the filter panel; used here to name the active filters.
+  const { data: tree } = useQuery({ queryKey: ['categories', 'tree'], queryFn: catalogApi.categoryTree, staleTime: 5 * 60_000, enabled: !fixedCategory })
+  const { data: brandList } = useQuery({ queryKey: ['brands'], queryFn: catalogApi.brands, staleTime: 5 * 60_000, enabled: !fixedBrand })
+  const categories = useMemo(() => flatten(tree?.categories ?? []), [tree])
+
   const activeFilters = FILTER_KEYS.filter((k) => params.get(k))
   const clearFilters = () => update(Object.fromEntries(FILTER_KEYS.map((k) => [k, undefined])))
+
+  // One removable chip per active filter (price range as one chip).
+  const chips: { key: string; label: string; clear: Record<string, undefined> }[] = []
+  if (get('q')) chips.push({ key: 'q', label: `“${get('q')}”`, clear: { q: undefined } })
+  if (get('category'))
+    chips.push({ key: 'category', label: categories.find((c) => c.slug === get('category'))?.title ?? get('category'), clear: { category: undefined } })
+  if (get('brand'))
+    chips.push({ key: 'brand', label: brandList?.brands.find((b) => b.slug === get('brand'))?.name ?? get('brand'), clear: { brand: undefined } })
+  if (get('flavour')) chips.push({ key: 'flavour', label: get('flavour'), clear: { flavour: undefined } })
+  if (query.minPrice !== undefined || query.maxPrice !== undefined)
+    chips.push({ key: 'price', label: bandLabel({ min: query.minPrice, max: query.maxPrice }), clear: { minPrice: undefined, maxPrice: undefined } })
+  if (query.inStock) chips.push({ key: 'inStock', label: 'In stock', clear: { inStock: undefined } })
 
   const filters = (
     <Filters
       params={params}
       update={update}
-      showCategory={!fixedCategory}
-      showBrand={!fixedBrand}
-      onClear={activeFilters.length ? clearFilters : undefined}
+      categories={fixedCategory ? null : categories}
+      brands={fixedBrand ? null : (brandList?.brands ?? [])}
+      scope={{ category: query.category, brand: query.brand, q: query.q }}
     />
   )
+  const count = data ? `${data.total} ${data.total === 1 ? 'product' : 'products'}` : ''
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-10">
+    <div className="grid gap-8 lg:grid-cols-[260px_minmax(0,1fr)] lg:gap-10">
       <aside className="hidden lg:block" aria-label="Filters">
-        {filters}
+        <div className="sticky top-24 flex max-h-[calc(100vh-7rem)] flex-col overflow-hidden rounded-[20px] bg-muted">
+          <div className="flex items-center justify-between px-5 pt-5 pb-1">
+            <span className="flex items-center gap-2 text-[16px] font-medium tracking-[-0.022em]">
+              <SlidersHorizontal className="size-4 stroke-[1.5]" /> Filters
+            </span>
+            {activeFilters.length > 0 && (
+              <button type="button" onClick={clearFilters} className="accent-link text-[13px] text-muted-foreground">
+                Clear all
+              </button>
+            )}
+          </div>
+          <div className="overflow-y-auto px-5 pb-5">{filters}</div>
+        </div>
       </aside>
 
       <section className="flex min-w-0 flex-col gap-5">
         <div className="flex flex-wrap items-center gap-3">
-          <Sheet>
+          <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
             <SheetTrigger asChild>
               <Button variant="outline" className="lg:hidden">
-                <SlidersHorizontal className="stroke-[1.5]" /> Filters{activeFilters.length > 0 && ` (${activeFilters.length})`}
+                <SlidersHorizontal className="stroke-[1.5]" /> Filters
+                {activeFilters.length > 0 && (
+                  <span className="flex size-5 items-center justify-center rounded-full bg-ember text-[11px] font-medium text-graphite">
+                    {activeFilters.length}
+                  </span>
+                )}
               </Button>
             </SheetTrigger>
-            <SheetContent side="left" className="w-80 overflow-y-auto">
-              <SheetHeader>
+            <SheetContent side="left" className="flex w-[22rem] max-w-[90vw] flex-col gap-0 p-0">
+              <SheetHeader className="flex-row items-center justify-between border-b border-border px-5 py-4">
                 <SheetTitle>Filters</SheetTitle>
+                {activeFilters.length > 0 && (
+                  <button type="button" onClick={clearFilters} className="accent-link mr-8 text-[13px] text-muted-foreground">
+                    Clear all
+                  </button>
+                )}
               </SheetHeader>
-              <div className="px-4 pb-6">{filters}</div>
+              <div className="flex-1 overflow-y-auto px-5">{filters}</div>
+              <SheetFooter className="border-t border-border p-4">
+                <Button size="lg" className="w-full" onClick={() => setSheetOpen(false)}>
+                  {data ? `Show ${count}` : 'Show products'}
+                </Button>
+              </SheetFooter>
             </SheetContent>
           </Sheet>
           <p className="text-[14px] text-muted-foreground" aria-live="polite">
-            {data ? `${data.total} ${data.total === 1 ? 'product' : 'products'}` : ' '}
-            {get('q') && (
-              <>
-                {' '}
-                for “<span className="text-foreground">{get('q')}</span>”
-              </>
-            )}
+            {count}
           </p>
           <div className="ml-auto flex items-center gap-2">
             <Label htmlFor="sort" className="hidden font-normal text-muted-foreground sm:flex">
@@ -140,6 +189,28 @@ export function ProductListing({ category: fixedCategory, brand: fixedBrand, emp
           </div>
         </div>
 
+        {chips.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {chips.map((c) => (
+              <button
+                key={c.key}
+                type="button"
+                onClick={() => update(c.clear)}
+                aria-label={`Remove filter ${c.label}`}
+                className="group flex items-center gap-1.5 rounded-full bg-graphite py-1.5 pr-2 pl-3.5 text-[13px] text-white transition-colors hover:bg-ember hover:text-graphite"
+              >
+                {c.label}
+                <X className="size-3.5 stroke-[2] opacity-70 group-hover:opacity-100" />
+              </button>
+            ))}
+            {chips.length > 1 && (
+              <button type="button" onClick={clearFilters} className="accent-link ml-1 text-[13px] text-muted-foreground">
+                Clear all
+              </button>
+            )}
+          </div>
+        )}
+
         {isError && <p className="py-16 text-center text-destructive">{errorMessage(error)}</p>}
 
         {isPending && (
@@ -155,12 +226,17 @@ export function ProductListing({ category: fixedCategory, brand: fixedBrand, emp
         )}
 
         {data && data.data.length === 0 && (
-          <div className="flex flex-col items-start gap-4 rounded-[10px] border border-border p-10">
-            <p className="text-[23px] leading-[1.18] font-light tracking-[-0.037em] text-inkwell">{activeFilters.length ? 'No products match these filters' : 'No products here yet'}</p>
+          <div className="flex flex-col items-start gap-4 rounded-[20px] bg-muted p-8 sm:p-10">
+            <p className="text-[23px] leading-[1.18] font-light tracking-[-0.037em] text-inkwell">
+              {activeFilters.length ? 'No products match these filters' : 'No products here yet'}
+            </p>
             {activeFilters.length ? (
-              <Button variant="outline" onClick={clearFilters}>
-                Clear filters
-              </Button>
+              <>
+                <p className="text-[14px] text-muted-foreground">Try removing a filter or widening the price range.</p>
+                <Button variant="outline" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              </>
             ) : (
               emptyMessage
             )}
@@ -168,7 +244,7 @@ export function ProductListing({ category: fixedCategory, brand: fixedBrand, emp
         )}
 
         {data && data.data.length > 0 && (
-          <div className={`${GRID} transition-opacity ${isPlaceholderData ? 'opacity-60' : ''}`}>
+          <div className={cn(GRID, 'transition-opacity', isPlaceholderData && 'opacity-60')}>
             {data.data.map((p) => (
               <ProductCard key={p.id} product={p} />
             ))}
@@ -191,139 +267,251 @@ export function ProductListing({ category: fixedCategory, brand: fixedBrand, emp
   )
 }
 
-interface FiltersProps {
-  params: URLSearchParams
-  update: (changes: Record<string, string | undefined>) => void
-  showCategory: boolean
-  showBrand: boolean
-  onClear?: () => void
+/** A collapsible filter group. */
+function Section({ title, value, children, defaultOpen = true }: { title: string; value?: string; children: ReactNode; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <div className="border-b border-border py-4 last:border-b-0">
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center gap-2 text-left">
+        <span className="text-[14px] font-medium text-graphite">{title}</span>
+        {value && <span className="truncate text-[12px] text-ember">{value}</span>}
+        <ChevronDown className={cn('ml-auto size-4 shrink-0 stroke-[1.5] text-muted-foreground transition-transform duration-200', open && 'rotate-180')} />
+      </button>
+      {open && <div className="pt-3 duration-200 animate-in fade-in slide-in-from-top-1">{children}</div>}
+    </div>
+  )
 }
 
-function Filters({ params, update, showCategory, showBrand, onClear }: FiltersProps) {
-  const { data: tree } = useQuery({
-    queryKey: ['categories', 'tree'],
-    queryFn: catalogApi.categoryTree,
+/** A selectable row with a count, for categories and brands. */
+function OptionRow({ selected, label, count, depth = 0, onClick }: { selected: boolean; label: string; count?: number; depth?: number; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={selected}
+      style={{ paddingLeft: `${8 + depth * 14}px` }}
+      className={cn(
+        'flex w-full items-center gap-2.5 rounded-[10px] py-1.5 pr-2 text-left text-[14px] transition-colors',
+        selected ? 'bg-white font-medium text-graphite' : 'text-graphite/80 hover:bg-white/60 hover:text-graphite',
+      )}
+    >
+      <span
+        className={cn(
+          'flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors',
+          selected ? 'border-ember bg-ember' : 'border-graphite/30 bg-white',
+        )}
+      >
+        {selected && <Check className="size-2.5 stroke-[3] text-graphite" />}
+      </span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {count !== undefined && <span className="text-[12px] text-muted-foreground tabular-nums">{count}</span>}
+    </button>
+  )
+}
+
+/** Shows the first few items, with a "Show all" toggle for the rest. */
+function ShowMore<T>({ items, render }: { items: T[]; render: (item: T) => ReactNode }) {
+  const [all, setAll] = useState(false)
+  const shown = all ? items : items.slice(0, SHOW_FIRST)
+  return (
+    <>
+      {shown.map(render)}
+      {items.length > SHOW_FIRST && (
+        <button type="button" onClick={() => setAll((a) => !a)} className="accent-link mt-1 w-fit pl-2 text-[13px] text-muted-foreground">
+          {all ? 'Show less' : `Show all ${items.length}`}
+        </button>
+      )}
+    </>
+  )
+}
+
+interface FiltersProps {
+  params: URLSearchParams
+  update: Update
+  /** null when the page fixes the category (or brand). */
+  categories: Flat[] | null
+  brands: { slug: string; name: string; productCount: number }[] | null
+  /** What the flavour and price options are worked out for. */
+  scope: Pick<ProductListParams, 'category' | 'brand' | 'q'>
+}
+
+function Filters({ params, update, categories, brands, scope }: FiltersProps) {
+  const { data: options } = useQuery({
+    queryKey: ['product-filters', scope],
+    queryFn: () => catalogApi.filterOptions(scope),
     staleTime: 5 * 60_000,
-    enabled: showCategory,
+    placeholderData: keepPreviousData,
   })
-  const { data: brandList } = useQuery({ queryKey: ['brands'], queryFn: catalogApi.brands, staleTime: 5 * 60_000, enabled: showBrand })
-  const categories = useMemo(() => flatten(tree?.categories ?? []), [tree])
 
-  // The typed flavour updates the URL after a pause, not on every key.
-  const [flavour, setFlavour] = useState(params.get('flavour') ?? '')
-  const flavourTimer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(flavourTimer.current), [])
-  const onFlavour = (value: string) => {
-    setFlavour(value)
-    window.clearTimeout(flavourTimer.current)
-    flavourTimer.current = window.setTimeout(() => update({ flavour: value.trim() || undefined }), 400)
-  }
+  const category = params.get('category') ?? ''
+  const brand = params.get('brand') ?? ''
+  const flavour = params.get('flavour') ?? ''
+  const minPrice = params.get('minPrice') ?? ''
+  const maxPrice = params.get('maxPrice') ?? ''
+  const inStock = params.get('inStock') === 'true'
 
-  const [minPrice, setMinPrice] = useState(params.get('minPrice') ?? '')
-  const [maxPrice, setMaxPrice] = useState(params.get('maxPrice') ?? '')
-  const applyPrice = () => update({ minPrice: minPrice.trim() || undefined, maxPrice: maxPrice.trim() || undefined })
+  const range = options?.price
+  const bands = range ? PRICE_BANDS.filter((b) => (b.max === undefined || b.max > range.min) && (b.min === undefined || b.min < range.max)) : []
+  const priceValue = minPrice || maxPrice ? bandLabel({ min: wholeNumber(minPrice), max: wholeNumber(maxPrice) }) : undefined
 
   return (
-    <div className="flex flex-col gap-6 lg:rounded-[10px] lg:border lg:border-border lg:p-5">
-      {showCategory && (
-        <div className="flex flex-col gap-2">
-          <Label>Category</Label>
-          <Select value={params.get('category') || ANY} onValueChange={(v) => update({ category: v === ANY ? undefined : v })}>
-            <SelectTrigger className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ANY}>All categories</SelectItem>
-              {categories.map((c) => (
-                <SelectItem key={c.slug} value={c.slug}>
-                  <span style={{ paddingLeft: `${c.depth * 12}px` }}>{c.title}</span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      )}
-
-      {showBrand && (
-        <div className="flex flex-col gap-2">
-          <Label>Brand</Label>
-          <Select value={params.get('brand') || ANY} onValueChange={(v) => update({ brand: v === ANY ? undefined : v })}>
-            <SelectTrigger className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ANY}>All brands</SelectItem>
-              {brandList?.brands.map((b) => (
-                <SelectItem key={b.slug} value={b.slug}>
-                  {b.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      )}
-
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="flavour">Flavour</Label>
-        <Input id="flavour" value={flavour} onChange={(e) => onFlavour(e.target.value)} placeholder="e.g. Chocolate" />
+    <div className="flex flex-col">
+      <div className="border-b border-border py-4">
+        <label className="flex cursor-pointer items-center justify-between gap-3">
+          <span className="text-[14px] font-medium text-graphite">In stock only</span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={inStock}
+            onClick={() => update({ inStock: inStock ? undefined : 'true' })}
+            className={cn('relative h-6 w-11 shrink-0 rounded-full transition-colors', inStock ? 'bg-ember' : 'bg-graphite/20')}
+          >
+            <span className={cn('absolute top-1 left-1 size-4 rounded-full bg-white transition-transform duration-200', inStock && 'translate-x-5')} />
+          </button>
+        </label>
       </div>
 
-      <form
-        className="flex flex-col gap-2"
-        onSubmit={(e) => {
-          e.preventDefault()
-          applyPrice()
-        }}
-      >
-        <Label htmlFor="min-price">Price (৳)</Label>
-        <div className="flex items-center gap-2">
-          <Input
-            id="min-price"
-            inputMode="numeric"
-            placeholder="Min"
-            value={minPrice}
-            onChange={(e) => setMinPrice(e.target.value.replace(/\D/g, ''))}
-            onBlur={applyPrice}
-            aria-label="Minimum price"
-          />
-          <span className="text-muted-foreground">to</span>
-          <Input
-            inputMode="numeric"
-            placeholder="Max"
-            value={maxPrice}
-            onChange={(e) => setMaxPrice(e.target.value.replace(/\D/g, ''))}
-            onBlur={applyPrice}
-            aria-label="Maximum price"
-          />
+      {categories && (
+        <Section title="Category" value={categories.find((c) => c.slug === category)?.title}>
+          <div className="flex flex-col gap-0.5">
+            <OptionRow selected={!category} label="All categories" onClick={() => update({ category: undefined })} />
+            <ShowMore
+              items={categories}
+              render={(c) => (
+                <OptionRow
+                  key={c.slug}
+                  selected={c.slug === category}
+                  label={c.title}
+                  count={c.count}
+                  depth={c.depth}
+                  onClick={() => update({ category: c.slug === category ? undefined : c.slug })}
+                />
+              )}
+            />
+          </div>
+        </Section>
+      )}
+
+      {brands && (
+        <Section title="Brand" value={brands.find((b) => b.slug === brand)?.name}>
+          <div className="flex flex-col gap-0.5">
+            <OptionRow selected={!brand} label="All brands" onClick={() => update({ brand: undefined })} />
+            <ShowMore
+              items={[...brands].sort((a, b) => b.productCount - a.productCount)}
+              render={(b) => (
+                <OptionRow
+                  key={b.slug}
+                  selected={b.slug === brand}
+                  label={b.name}
+                  count={b.productCount}
+                  onClick={() => update({ brand: b.slug === brand ? undefined : b.slug })}
+                />
+              )}
+            />
+          </div>
+        </Section>
+      )}
+
+      <Section title="Price" value={priceValue}>
+        <div className="flex flex-col gap-3">
+          {bands.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {bands.map((b) => {
+                const on = minPrice === (b.min?.toString() ?? '') && maxPrice === (b.max?.toString() ?? '')
+                return (
+                  <button
+                    key={bandLabel(b)}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => update(on ? { minPrice: undefined, maxPrice: undefined } : { minPrice: b.min?.toString(), maxPrice: b.max?.toString() })}
+                    className={cn(
+                      'rounded-full border px-3 py-1.5 text-[12px] transition-colors',
+                      on ? 'border-ember bg-ember text-graphite' : 'border-transparent bg-white text-graphite hover:border-graphite',
+                    )}
+                  >
+                    {bandLabel(b)}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          {/* Keyed by the URL values, so presets and "Clear" refill the boxes. */}
+          <PriceInputs key={`${minPrice}-${maxPrice}`} min={minPrice} max={maxPrice} range={range ?? null} update={update} />
         </div>
-      </form>
+      </Section>
 
-      <label className="flex items-center gap-2 text-[14px]">
-        <input
-          type="checkbox"
-          className="size-4 accent-ember"
-          checked={params.get('inStock') === 'true'}
-          onChange={(e) => update({ inStock: e.target.checked ? 'true' : undefined })}
-        />
-        In stock only
-      </label>
-
-      {onClear && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="self-start"
-          onClick={() => {
-            window.clearTimeout(flavourTimer.current)
-            setFlavour('')
-            setMinPrice('')
-            setMaxPrice('')
-            onClear()
-          }}
-        >
-          <X /> Clear filters
-        </Button>
+      {options && options.flavours.length > 0 && (
+        <Section title="Flavour" value={flavour || undefined}>
+          <div className="flex flex-wrap gap-1.5">
+            <ShowMore
+              items={options.flavours}
+              render={(f) => {
+                const on = f.name.toLowerCase() === flavour.toLowerCase()
+                return (
+                  <button
+                    key={f.name}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => update({ flavour: on ? undefined : f.name })}
+                    className={cn(
+                      'flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] transition-colors',
+                      on ? 'border-ember bg-ember text-graphite' : 'border-transparent bg-white text-graphite hover:border-graphite',
+                    )}
+                  >
+                    {f.name}
+                    <span className={cn('tabular-nums', on ? 'text-graphite/70' : 'text-muted-foreground')}>{f.count}</span>
+                  </button>
+                )
+              }}
+            />
+          </div>
+        </Section>
       )}
     </div>
+  )
+}
+
+function PriceInputs({ min, max, range, update }: { min: string; max: string; range: { min: number; max: number } | null; update: Update }) {
+  const [lo, setLo] = useState(min)
+  const [hi, setHi] = useState(max)
+  const changed = lo !== min || hi !== max
+  return (
+    <form
+      className="flex flex-col gap-2"
+      onSubmit={(e) => {
+        e.preventDefault()
+        update({ minPrice: lo || undefined, maxPrice: hi || undefined })
+      }}
+    >
+      <div className="flex items-center gap-2">
+        <Input
+          inputMode="numeric"
+          placeholder={range ? `৳${range.min}` : 'Min'}
+          value={lo}
+          onChange={(e) => setLo(e.target.value.replace(/\D/g, ''))}
+          aria-label="Minimum price in taka"
+          className="h-10 bg-white"
+        />
+        <span className="text-muted-foreground">–</span>
+        <Input
+          inputMode="numeric"
+          placeholder={range ? `৳${range.max}` : 'Max'}
+          value={hi}
+          onChange={(e) => setHi(e.target.value.replace(/\D/g, ''))}
+          aria-label="Maximum price in taka"
+          className="h-10 bg-white"
+        />
+      </div>
+      {changed && (
+        <Button type="submit" size="sm" className="w-full">
+          Apply price
+        </Button>
+      )}
+      {range && !changed && (
+        <span className="text-[12px] text-muted-foreground">
+          Prices here run from {formatTaka(range.min)} to {formatTaka(range.max)}.
+        </span>
+      )}
+    </form>
   )
 }

@@ -5,6 +5,7 @@ import type {
   Cart,
   CategoryDetail,
   CategoryNode,
+  FilterOptions,
   MergeSkipReason,
   Paginated,
   Product,
@@ -19,7 +20,7 @@ export interface ProductListParams {
   page?: number
   limit?: number
   q?: string
-  /** Id or slug. Lists only products assigned to this exact category. */
+  /** Id or slug. Includes products in all its subcategories. */
   category?: string
   /** Id or slug. */
   brand?: string
@@ -39,6 +40,9 @@ export const catalogApi = {
     api<Paginated<ProductCard>>('/products', {
       query: { ...params, ...(inStock && { inStock: 'true' }), ...(featured && { featured: 'true' }) },
     }),
+  /** Flavours (with product counts) and the price range the filters can offer, for a category, brand or search. */
+  filterOptions: (params: Pick<ProductListParams, 'category' | 'brand' | 'q'>) =>
+    api<FilterOptions>('/products/filters', { query: params }),
   product: (slug: string) => api<{ product: Product }>(`/products/${encodeURIComponent(slug)}`),
 }
 

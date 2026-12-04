@@ -1,13 +1,12 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
-import { AlertCircle, Trash2 } from 'lucide-react'
+import { AlertCircle, Loader2, Trash2 } from 'lucide-react'
 import { useCart } from '@/lib/cart-context'
-import { errorMessage, formatTaka } from '@/lib/format'
+import { discountPercent, errorMessage, formatTaka } from '@/lib/format'
 import { MAX_QUANTITY_PER_LINE } from '@/lib/guest-cart'
 import type { CartLine as Line } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { Button } from '@/components/ui/button'
 import { ProductImage } from './product-image'
 import { QuantityStepper } from './quantity-stepper'
 
@@ -27,12 +26,16 @@ const lineNotice = (line: Line): string | null => {
   }
 }
 
-export function CartLine({ line, readOnly = false }: { line: Line; readOnly?: boolean }) {
+/** One cart item as a soft card: photo, name and options, price, quantity and remove. */
+export function CartLine({ line }: { line: Line }) {
   const { setQuantity, remove } = useCart()
   const [busy, setBusy] = useState(false)
   const notice = lineNotice(line)
   const buyable = line.status !== 'unavailable' && line.status !== 'out_of_stock'
   const title = line.title ?? 'Unavailable item'
+  const link = line.slug && line.status !== 'unavailable' ? `/products/${line.slug}` : null
+  const off = discountPercent(line.unitPrice, line.compareAtPrice)
+  const problem = line.status !== 'ok' && line.status !== 'price_changed'
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true)
@@ -45,32 +48,63 @@ export function CartLine({ line, readOnly = false }: { line: Line; readOnly?: bo
     }
   }
 
+  const photo = (
+    <ProductImage src={line.image} alt={title} className={cn('size-24 rounded-[15px] bg-white sm:size-28', !buyable && 'grayscale')} />
+  )
+
   return (
-    <li className={cn('flex gap-4 py-5', busy && 'opacity-60')}>
-      <ProductImage src={line.image} alt={title} className={cn('size-20 shrink-0 rounded-[15px] sm:size-24', !buyable && 'grayscale')} />
-      <div className="flex min-w-0 flex-1 flex-col gap-1 text-[14px] leading-[1.4]">
+    <li
+      className={cn(
+        'relative flex gap-4 rounded-[20px] bg-muted p-3 transition-opacity sm:gap-5 sm:p-4',
+        problem && 'ring-[1.5px] ring-destructive/40',
+        busy && 'opacity-60',
+      )}
+    >
+      <span className="relative shrink-0">
+        {link ? (
+          <Link to={link} tabIndex={-1} aria-hidden>
+            {photo}
+          </Link>
+        ) : (
+          photo
+        )}
+        {!!off && (
+          <span className="absolute top-1.5 left-1.5 rounded-full bg-ember px-2 py-0.5 text-[11px] font-medium text-graphite">−{off}%</span>
+        )}
+      </span>
+
+      <div className="flex min-w-0 flex-1 flex-col gap-2 py-0.5">
         <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 flex-col">
-            {line.slug && line.status !== 'unavailable' ? (
-              <Link to={`/products/${line.slug}`} className="line-clamp-2 font-medium text-inkwell decoration-apricot decoration-[1.5px] underline-offset-4 hover:underline">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            {link ? (
+              <Link
+                to={link}
+                className="line-clamp-2 text-[15px] leading-[1.3] font-medium tracking-[-0.02em] text-inkwell decoration-apricot decoration-[1.5px] underline-offset-4 hover:underline"
+              >
                 {title}
               </Link>
             ) : (
-              <span className="line-clamp-2 text-muted-foreground">{title}</span>
+              <span className="line-clamp-2 text-[15px] text-muted-foreground">{title}</span>
             )}
             {(line.weight || line.flavour) && (
-              <span className="text-[13px] text-muted-foreground">{[line.weight, line.flavour].filter(Boolean).join(' · ')}</span>
+              <span className="flex flex-wrap gap-1.5">
+                {[line.weight, line.flavour].filter(Boolean).map((o) => (
+                  <span key={o} className="rounded-full bg-white px-2.5 py-0.5 text-[12px] text-graphite">
+                    {o}
+                  </span>
+                ))}
+              </span>
             )}
           </div>
-          <span className="shrink-0 font-medium tabular-nums">{line.lineTotal ? formatTaka(line.lineTotal) : '—'}</span>
-        </div>
-
-        <div className="text-[13px] text-muted-foreground tabular-nums">
-          {formatTaka(line.unitPrice)}
-          {line.compareAtPrice && line.compareAtPrice > line.unitPrice && (
-            <span className="ml-2 line-through">{formatTaka(line.compareAtPrice)}</span>
-          )}
-          {readOnly && <span> × {line.quantity}</span>}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => run(() => remove(line.variantId))}
+            aria-label={`Remove ${title}`}
+            className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white hover:text-destructive disabled:opacity-50"
+          >
+            {busy ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4 stroke-[1.5]" />}
+          </button>
         </div>
 
         {notice && (
@@ -80,21 +114,23 @@ export function CartLine({ line, readOnly = false }: { line: Line; readOnly?: bo
           </p>
         )}
 
-        {!readOnly && (
-          <div className="mt-1 flex items-center justify-between gap-2">
-            <QuantityStepper
-              size="sm"
-              value={line.quantity}
-              max={MAX_QUANTITY_PER_LINE}
-              canRaise={buyable}
-              disabled={busy}
-              onChange={(q) => run(() => setQuantity(line.variantId, q))}
-            />
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => run(() => remove(line.variantId))}>
-              <Trash2 className="stroke-[1.5]" /> Remove
-            </Button>
+        <div className="mt-auto flex flex-wrap items-end justify-between gap-3">
+          <QuantityStepper
+            size="sm"
+            value={line.quantity}
+            max={MAX_QUANTITY_PER_LINE}
+            canRaise={buyable}
+            disabled={busy}
+            onChange={(q) => run(() => setQuantity(line.variantId, q))}
+          />
+          <div className="flex flex-col items-end leading-tight">
+            <span className="text-[16px] font-medium tracking-[-0.022em] tabular-nums">{line.lineTotal ? formatTaka(line.lineTotal) : '—'}</span>
+            <span className="text-[12px] text-muted-foreground tabular-nums">
+              {line.quantity > 1 && `${formatTaka(line.unitPrice)} each`}
+              {!!off && line.compareAtPrice && <span className={cn('line-through', line.quantity > 1 && 'ml-1.5')}>{formatTaka(line.compareAtPrice * line.quantity)}</span>}
+            </span>
           </div>
-        )}
+        </div>
       </div>
     </li>
   )

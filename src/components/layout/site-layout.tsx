@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, NavLink, Outlet, ScrollRestoration, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronDown, LogOut, Menu, Search, ShoppingBag, User as UserIcon, X } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, LogOut, Menu, Package, Search, ShoppingBag, User as UserIcon, X } from 'lucide-react'
 import { useAuth } from '@/lib/auth-context'
 import { useCart } from '@/lib/cart-context'
 import { catalogApi } from '@/lib/endpoints'
-import { ANNOUNCEMENT, STORE_NAME, initials } from '@/lib/format'
+import { ANNOUNCEMENT, STORE_NAME, displayPhone, initials } from '@/lib/format'
 import type { CategoryNode } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -95,8 +95,25 @@ function CartButton() {
   )
 }
 
+function AccountMenuItem({ to, icon, label, badge }: { to: string; icon: React.ReactNode; label: string; badge?: string }) {
+  return (
+    <DropdownMenuItem
+      asChild
+      className="group gap-3 rounded-[12px] px-3 py-2.5 text-[14px] text-graphite focus:bg-accent focus:text-graphite [&_svg]:size-4 [&_svg]:stroke-[1.5]"
+    >
+      <Link to={to}>
+        {icon}
+        <span className="flex-1">{label}</span>
+        {badge && <span className="rounded-full bg-tangerine px-2 py-0.5 text-[11px] font-medium text-graphite tabular-nums">{badge}</span>}
+        <ArrowUpRight className="text-muted-foreground opacity-0 transition-all duration-200 group-focus:rotate-45 group-focus:opacity-100" />
+      </Link>
+    </DropdownMenuItem>
+  )
+}
+
 function AccountButton() {
   const { status, user, logout } = useAuth()
+  const { count } = useCart()
   if (status !== 'authenticated' || !user) {
     return (
       <Button variant="ghost" size="icon" asChild disabled={status === 'loading'}>
@@ -116,18 +133,34 @@ function AccountButton() {
           </Avatar>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56 rounded-[10px] border border-graphite p-1.5 ring-0">
-        <DropdownMenuLabel className="flex flex-col gap-0.5">
-          <span className="truncate text-[14px] font-medium">{user.name}</span>
-          <span className="truncate text-[12px] font-normal text-muted-foreground">{user.phone}</span>
+      <DropdownMenuContent
+        align="end"
+        sideOffset={10}
+        className="w-72 rounded-[20px] border border-border bg-white p-2 ring-0 duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] data-[side=bottom]:slide-in-from-top-2 motion-reduce:animate-none"
+      >
+        {/* Who is logged in */}
+        <DropdownMenuLabel className="flex items-center gap-3 rounded-[14px] bg-muted p-3">
+          <Avatar className="size-11 border-2 border-white">
+            {user.avatar && <AvatarImage src={user.avatar} alt="" />}
+            <AvatarFallback className="bg-ember text-[13px] text-graphite">{initials(user.name)}</AvatarFallback>
+          </Avatar>
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate text-[15px] font-medium tracking-[-0.02em] text-inkwell">{user.name}</span>
+            <span className="truncate text-[12px] font-normal text-muted-foreground tabular-nums">{displayPhone(user.phone)}</span>
+          </span>
         </DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem asChild>
-          <Link to="/account">
-            <UserIcon /> My account
-          </Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={logout}>
+
+        <div className="flex flex-col gap-0.5 py-2">
+          <AccountMenuItem to="/account" icon={<UserIcon />} label="My account" />
+          <AccountMenuItem to="/cart" icon={<ShoppingBag />} label="Cart" badge={count > 0 ? String(count) : undefined} />
+          <AccountMenuItem to="/checkout" icon={<Package />} label="Checkout" />
+        </div>
+
+        <DropdownMenuSeparator className="mx-1 bg-border" />
+        <DropdownMenuItem
+          onClick={logout}
+          className="mt-1 gap-3 rounded-[12px] px-3 py-2.5 text-[14px] text-muted-foreground focus:bg-accent focus:text-graphite [&_svg]:size-4 [&_svg]:stroke-[1.5]"
+        >
           <LogOut /> Log out
         </DropdownMenuItem>
       </DropdownMenuContent>
