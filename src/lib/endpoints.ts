@@ -12,6 +12,7 @@ import type {
   Order,
   Paginated,
   PaymentMethod,
+  SavedAddress,
   Product,
   ProductCard,
   ProductSort,
@@ -116,17 +117,40 @@ export const cartApi = {
 
 // ---- Orders ----
 
-export type AddressInput = Omit<Address, 'division' | 'note'> & { note?: string }
+/** An address as typed; the API works out the division from the district. Empty note = none. */
+export type AddressInput = Omit<Address, 'division' | 'note'> & { note?: string | null }
+
+export type PlaceOrderInput = (
+  | { addressId: string }
+  /** A typed address; `saveAddress` adds it to the address book too. */
+  | { address: AddressInput; saveAddress?: boolean }
+) & {
+  paymentMethod?: PaymentMethod
+  /** The total the customer saw. If the delivery charge changed since, the API refuses (409 total_changed). */
+  expectedTotal?: number
+}
 
 export const ordersApi = {
   /** Delivery rates, payment methods and districts for the checkout form. */
   checkoutOptions: () => api<CheckoutOptions>('/orders/checkout-options', { auth: false }),
   /** Places the signed-in customer's cart as an order and empties the cart. */
-  place: (address: AddressInput, paymentMethod: PaymentMethod = 'cod') =>
-    api<{ order: Order }>('/orders', { method: 'POST', body: { address, paymentMethod }, auth: true }),
+  place: (body: PlaceOrderInput) => api<{ order: Order }>('/orders', { method: 'POST', body: { paymentMethod: 'cod', ...body }, auth: true }),
   list: (page = 1, limit = 10) => api<Paginated<Order>>('/orders', { query: { page, limit }, auth: true }),
   get: (number: string) => api<{ order: Order }>(`/orders/${encodeURIComponent(number)}`, { auth: true }),
-  /** The address of the latest order, to fill in checkout; null before the first order. */
-  lastAddress: () => api<{ address: Address | null }>('/orders/last-address', { auth: true }),
   cancel: (number: string) => api<{ order: Order }>(`/orders/${encodeURIComponent(number)}/cancel`, { method: 'POST', auth: true }),
+}
+
+// ---- Address book ----
+
+export type SavedAddressInput = AddressInput & { label?: string | null; isDefault?: boolean }
+
+export const addressesApi = {
+  /** The default first, then the most recently changed. */
+  list: () => api<{ addresses: SavedAddress[] }>('/addresses', { auth: true }),
+  create: (body: SavedAddressInput) => api<{ address: SavedAddress }>('/addresses', { method: 'POST', body, auth: true }),
+  update: (id: string, body: Partial<SavedAddressInput>) =>
+    api<{ address: SavedAddress }>(`/addresses/${id}`, { method: 'PATCH', body, auth: true }),
+  makeDefault: (id: string) => api<{ addresses: SavedAddress[] }>(`/addresses/${id}/default`, { method: 'POST', auth: true }),
+  /** Returns the remaining addresses (the default may have moved). */
+  remove: (id: string) => api<{ addresses: SavedAddress[] }>(`/addresses/${id}`, { method: 'DELETE', auth: true }),
 }

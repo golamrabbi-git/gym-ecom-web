@@ -4,7 +4,7 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { toast } from 'sonner'
-import { ArrowUpRight, Camera, Loader2, LogOut, Package, ShoppingBag, Store, Trash2 } from 'lucide-react'
+import { ArrowUpRight, Camera, Loader2, LogOut, MapPin, Package, ShoppingBag, Store, Trash2 } from 'lucide-react'
 import { useAuth } from '@/lib/auth-context'
 import { useCart } from '@/lib/cart-context'
 import { authApi, type ProfileInput } from '@/lib/endpoints'
@@ -217,6 +217,7 @@ function Account({ user }: { user: User }) {
             note={count === 0 ? 'Empty' : `${count} ${count === 1 ? 'item' : 'items'}`}
           />
           <Shortcut to="/account/orders" icon={<Package className="size-5 stroke-[1.5]" />} title="My orders" note="Follow your orders and see past ones" />
+          <Shortcut to="/account/addresses" icon={<MapPin className="size-5 stroke-[1.5]" />} title="My addresses" note="Where your orders are delivered" />
           <Shortcut to="/products" icon={<Store className="size-5 stroke-[1.5]" />} title="Continue shopping" note="Protein, creatine and more" />
         </aside>
       </div>

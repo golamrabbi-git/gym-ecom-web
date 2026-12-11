@@ -51,3 +51,6 @@ export const formatDate = (iso: string) => new Date(iso).toLocaleDateString('en-
 
 export const formatDateTime = (iso: string) =>
   new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
+
+/** How many addresses a customer can save (same limit as the API). */
+export const MAX_ADDRESSES = 10

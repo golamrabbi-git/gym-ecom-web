@@ -1,6 +1,7 @@
 import { createBrowserRouter, RouterProvider } from 'react-router'
 import { SiteLayout } from '@/components/layout/site-layout'
 import { AccountPage } from '@/pages/account-page'
+import { AddressesPage } from '@/pages/addresses-page'
 import { BrandPage } from '@/pages/brand-page'
 import { BrandsPage } from '@/pages/brands-page'
 import { CartPage } from '@/pages/cart-page'
@@ -29,6 +30,7 @@ const router = createBrowserRouter([
       { path: 'login', element: <LoginPage /> },
       { path: 'account', element: <AccountPage /> },
       { path: 'account/orders', element: <OrdersPage /> },
+      { path: 'account/addresses', element: <AddressesPage /> },
       { path: 'account/orders/:number', element: <OrderPage /> },
       { path: '*', element: <NotFoundPage /> },
     ],

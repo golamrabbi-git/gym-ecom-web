@@ -1,26 +1,31 @@
-import { useEffect, type ReactNode } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { Controller, useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { z } from 'zod'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { AlertCircle, Banknote, Check, CreditCard, Loader2, Lock, MapPin, ShieldCheck, ShoppingBag, Truck } from 'lucide-react'
+import { AlertCircle, Banknote, Check, CreditCard, Loader2, Lock, MapPin, Plus, ShieldCheck, ShoppingBag, Truck } from 'lucide-react'
 import { ApiError } from '@/lib/api'
+import {
+  ADDRESS_FIELDS,
+  addressFormSchema,
+  blankAddress,
+  oneLine,
+  toAddressInput,
+  useCheckoutOptions,
+  type AddressFormValues,
+} from '@/lib/address-form'
 import { useAuth } from '@/lib/auth-context'
 import { useCart } from '@/lib/cart-context'
-import { ordersApi } from '@/lib/endpoints'
+import { addressesApi, ordersApi, type PlaceOrderInput } from '@/lib/endpoints'
 import { displayPhone, errorMessage, fieldErrors, formatTaka, initials } from '@/lib/format'
-import { deliveryCharge } from '@/lib/orders'
-import type { Cart, CartLine, CheckoutOptions, User } from '@/lib/types'
+import { deliveryCharge, MAX_ADDRESSES } from '@/lib/orders'
+import type { Cart, CartLine, User } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Textarea } from '@/components/ui/textarea'
+import { AddressFields } from '@/components/address-fields'
 import { ProductImage } from '@/components/product-image'
 import { PhoneAuthForm } from '@/components/phone-auth-form'
 
@@ -28,21 +33,6 @@ type StepState = 'done' | 'current' | 'todo'
 
 const STEPS = ['Your details', 'Delivery', 'Payment'] as const
 const FORM_ID = 'checkout-form'
-
-const schema = z.object({
-  name: z.string().trim().min(1, "Enter the recipient's name").max(50, 'At most 50 characters'),
-  phone: z
-    .string()
-    .trim()
-    .min(1, 'Enter a phone number the courier can call')
-    .regex(/^\+?[\d\s-]{8,20}$/, 'Enter a valid phone number, e.g. 01712345678'),
-  district: z.string().min(1, 'Choose a district'),
-  area: z.string().trim().min(2, 'Enter your area or thana').max(80, 'At most 80 characters'),
-  street: z.string().trim().min(5, 'Enter your house, road and block').max(200, 'At most 200 characters'),
-  note: z.string().trim().max(200, 'At most 200 characters'),
-})
-type FormValues = z.infer<typeof schema>
-const FIELDS = ['name', 'phone', 'district', 'area', 'street', 'note'] as const
 
 /** The three steps across the top: done ones are ticked, the current one is orange. */
 function Progress({ states }: { states: StepState[] }) {
@@ -121,30 +111,9 @@ function OrderLine({ line }: { line: CartLine }) {
   )
 }
 
-function Field({ id, label, optional, error, hint, children, className }: {
-  id: string
-  label: string
-  optional?: boolean
-  error?: string
-  hint?: string
-  children: ReactNode
-  className?: string
-}) {
-  return (
-    <div className={cn('flex flex-col gap-2', className)}>
-      <Label htmlFor={id}>
-        {label} {optional && <span className="font-normal text-muted-foreground">(optional)</span>}
-      </Label>
-      {children}
-      {error ? <p className="text-[13px] text-destructive">{error}</p> : hint && <p className="text-[12px] text-muted-foreground">{hint}</p>}
-    </div>
-  )
-}
-
 export function CheckoutPage() {
   const { status, user } = useAuth()
   const { cart, isLoading } = useCart()
-  const options = useQuery({ queryKey: ['checkout-options'], queryFn: ordersApi.checkoutOptions, staleTime: 10 * 60_000 })
 
   if (status === 'loading' || isLoading || !cart) {
     return (
@@ -168,7 +137,7 @@ export function CheckoutPage() {
     )
   }
 
-  if (status === 'authenticated' && user) return <SignedInCheckout user={user} cart={cart} options={options.data} />
+  if (status === 'authenticated' && user) return <SignedInCheckout user={user} cart={cart} />
   return <GuestCheckout cart={cart} />
 }
 
@@ -229,56 +198,74 @@ function GuestCheckout({ cart }: { cart: Cart }) {
   )
 }
 
-function SignedInCheckout({ user, cart, options }: { user: User; cart: Cart; options: CheckoutOptions | undefined }) {
+function SignedInCheckout({ user, cart }: { user: User; cart: Cart }) {
   const { logout } = useAuth()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const lastAddress = useQuery({ queryKey: ['orders', 'last-address'], queryFn: ordersApi.lastAddress, staleTime: Infinity })
+  const { data: options } = useCheckoutOptions()
+  const book = useQuery({ queryKey: ['addresses'], queryFn: async () => (await addressesApi.list()).addresses })
+  const addresses = book.data ?? []
 
-  const {
-    register,
-    control,
-    handleSubmit,
-    setError,
-    reset,
-    watch,
-    formState: { errors, isSubmitting, isDirty },
-  } = useForm<FormValues>({
-    resolver: zodResolver(schema),
-    defaultValues: { name: user.name, phone: displayPhone(user.phone), district: '', area: '', street: '', note: '' },
-  })
+  // An address id, or 'new'. Until the customer picks, the default (listed first) is chosen.
+  const [choice, setChoice] = useState<string | null>(null)
+  const selected = addresses.find((a) => a.id === (choice ?? addresses[0]?.id)) ?? null
+  const isNew = !selected
+  const [saveNew, setSaveNew] = useState(true)
+  const [placing, setPlacing] = useState(false)
+  const bookFull = addresses.length >= MAX_ADDRESSES
 
-  // Fill in the address from the last order, unless the customer has started typing.
-  const saved = lastAddress.data?.address
-  useEffect(() => {
-    if (!saved || isDirty) return
-    reset({ name: saved.name, phone: displayPhone(saved.phone), district: saved.district, area: saved.area, street: saved.street, note: saved.note ?? '' })
-    // Only when the saved address arrives.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [saved])
-
-  const district = watch('district')
+  const form = useForm<AddressFormValues>({ resolver: zodResolver(addressFormSchema), defaultValues: blankAddress(user) })
+  const typedDistrict = useWatch({ control: form.control, name: 'district' })
+  const district = selected ? selected.district : typedDistrict
   const charge = options && district ? deliveryCharge(options.delivery, district, cart.subtotal) : null
 
-  const onSubmit = async ({ note, ...address }: FormValues) => {
+  const place = async (body: PlaceOrderInput) => {
+    setPlacing(true)
     try {
-      const { order } = await ordersApi.place({ ...address, ...(note && { note }) })
+      const { order } = await ordersApi.place(body)
       navigate(`/account/orders/${order.number}`, { replace: true, state: { placed: true } })
       queryClient.setQueryData(['cart', 'user'], { items: [], itemCount: 0, subtotal: 0, hasIssues: false, updatedAt: null } satisfies Cart)
       void queryClient.invalidateQueries({ queryKey: ['orders'] })
+      if ('address' in body && body.saveAddress) void queryClient.invalidateQueries({ queryKey: ['addresses'] })
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409 && err.details.some((d) => d.message === 'cart_changed')) {
-        toast.error(err.message)
+      setPlacing(false)
+      const reason = err instanceof ApiError ? err.details.find((d) => d.field === 'cart' || d.field === 'total' || d.field === 'addressId') : undefined
+      if (reason?.field === 'cart') {
+        toast.error((err as ApiError).message)
         await queryClient.invalidateQueries({ queryKey: ['cart'] })
         navigate('/cart')
         return
       }
+      if (reason?.field === 'total') {
+        // The delivery rates changed: show the new total and let the customer place it again.
+        toast.error((err as ApiError).message)
+        void queryClient.invalidateQueries({ queryKey: ['checkout-options'] })
+        return
+      }
+      if (reason?.field === 'addressId') {
+        toast.error((err as ApiError).message)
+        setChoice(null)
+        void queryClient.invalidateQueries({ queryKey: ['addresses'] })
+        return
+      }
       const known = fieldErrors(err)
         .map((d) => ({ ...d, field: d.field.replace(/^address\./, '') }))
-        .filter((d): d is { field: (typeof FIELDS)[number]; message: string } => (FIELDS as readonly string[]).includes(d.field))
-      known.forEach((d) => setError(d.field, { message: d.message }))
+        .filter((d): d is { field: (typeof ADDRESS_FIELDS)[number]; message: string } => (ADDRESS_FIELDS as readonly string[]).includes(d.field))
+      known.forEach((d) => form.setError(d.field, { message: d.message }))
       if (!known.length) toast.error(errorMessage(err))
     }
+  }
+
+  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
+    const expectedTotal = charge === null ? undefined : cart.subtotal + charge
+    if (selected) {
+      e.preventDefault()
+      void place({ addressId: selected.id, expectedTotal })
+      return
+    }
+    void form.handleSubmit((values) =>
+      place({ address: toAddressInput(values), saveAddress: saveNew && !bookFull, expectedTotal }),
+    )(e)
   }
 
   const states: StepState[] = ['done', 'current', 'current']
@@ -305,69 +292,65 @@ function SignedInCheckout({ user, cart, options }: { user: User; cart: Cart; opt
           </StepPanel>
 
           <StepPanel n={2} title="Delivery address" state="current">
-            <form id={FORM_ID} onSubmit={handleSubmit(onSubmit)} noValidate className="grid gap-5 rounded-[15px] bg-white p-5 sm:grid-cols-2 sm:p-6">
-              {saved && !isDirty && (
-                <p className="flex items-center gap-2 text-[13px] text-muted-foreground sm:col-span-2">
-                  <MapPin className="size-4 shrink-0 stroke-[1.5] text-ember" /> Filled in from your last order. Change anything you need.
-                </p>
+            <form id={FORM_ID} onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+              {book.isPending ? (
+                <Skeleton className="h-28 rounded-[15px]" />
+              ) : (
+                addresses.length > 0 && (
+                  <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Delivery address">
+                    {addresses.map((a) => (
+                      <AddressChoice key={a.id} checked={selected?.id === a.id} onSelect={() => setChoice(a.id)}>
+                        <span className="flex items-center gap-2">
+                          <span className="truncate text-[15px] font-medium tracking-[-0.02em] text-inkwell">{a.label ?? a.name}</span>
+                          {a.isDefault && <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-graphite">Default</span>}
+                        </span>
+                        <span className="line-clamp-2 text-[13px] text-muted-foreground">{oneLine(a)}</span>
+                        <span className="text-[13px] text-muted-foreground tabular-nums">
+                          {a.label ? `${a.name} · ` : ''}
+                          {displayPhone(a.phone)}
+                        </span>
+                      </AddressChoice>
+                    ))}
+                    <AddressChoice checked={isNew} onSelect={() => setChoice('new')}>
+                      <span className="flex items-center gap-2 text-[15px] font-medium tracking-[-0.02em] text-inkwell">
+                        <Plus className="size-4 stroke-[1.5] text-ember" /> New address
+                      </span>
+                      <span className="text-[13px] text-muted-foreground">Deliver somewhere else</span>
+                    </AddressChoice>
+                  </div>
+                )
               )}
-              <Field id="name" label="Recipient's name" error={errors.name?.message}>
-                <Input id="name" autoComplete="name" aria-invalid={!!errors.name} {...register('name')} />
-              </Field>
-              <Field id="phone" label="Phone" error={errors.phone?.message} hint="The courier calls this number.">
-                <Input id="phone" type="tel" autoComplete="tel" aria-invalid={!!errors.phone} {...register('phone')} />
-              </Field>
-              <Field id="district" label="District" error={errors.district?.message}>
-                <Controller
-                  control={control}
-                  name="district"
-                  render={({ field }) => (
-                    <Select value={field.value} onValueChange={field.onChange} disabled={!options}>
-                      <SelectTrigger id="district" className="w-full" aria-invalid={!!errors.district} onBlur={field.onBlur}>
-                        <SelectValue placeholder={options ? 'Choose a district' : 'Loading…'} />
-                      </SelectTrigger>
-                      <SelectContent position="popper" className="max-h-80">
-                        {options &&
-                          Object.entries(options.divisions).map(([division, districts]) => (
-                            <SelectGroup key={division}>
-                              <SelectLabel>{division} division</SelectLabel>
-                              {districts.map((d) => (
-                                <SelectItem key={d} value={d}>
-                                  {d}
-                                </SelectItem>
-                              ))}
-                            </SelectGroup>
-                          ))}
-                      </SelectContent>
-                    </Select>
+
+              {!book.isPending && isNew && (
+                <div className="flex flex-col gap-5 rounded-[15px] bg-white p-5 sm:p-6">
+                  <AddressFields form={form} options={options} idPrefix="checkout" />
+                  {bookFull ? (
+                    <p className="text-[13px] text-muted-foreground">Your address book is full, so this address won't be saved.</p>
+                  ) : (
+                    <label className="flex w-fit cursor-pointer items-center gap-2.5 text-[14px] text-graphite">
+                      <input type="checkbox" checked={saveNew} onChange={(e) => setSaveNew(e.target.checked)} className="size-4 accent-ember" />
+                      Save to my addresses
+                    </label>
                   )}
-                />
-              </Field>
-              <Field id="area" label="Area or thana" error={errors.area?.message}>
-                <Input id="area" placeholder="e.g. Mirpur 10" autoComplete="address-level3" aria-invalid={!!errors.area} {...register('area')} />
-              </Field>
-              <Field id="street" label="Address" error={errors.street?.message} className="sm:col-span-2">
-                <Input
-                  id="street"
-                  placeholder="House, road, block or landmark"
-                  autoComplete="street-address"
-                  aria-invalid={!!errors.street}
-                  {...register('street')}
-                />
-              </Field>
-              <Field id="note" label="Note for the courier" optional error={errors.note?.message} className="sm:col-span-2">
-                <Textarea id="note" rows={2} placeholder="e.g. Call before coming" aria-invalid={!!errors.note} {...register('note')} />
-              </Field>
+                </div>
+              )}
             </form>
-            {options && (
-              <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted-foreground">
-                <span className="flex items-center gap-1.5">
-                  <Truck className="size-4 stroke-[1.5] text-ember" /> Inside Dhaka {formatTaka(options.delivery.insideDhaka)}
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[13px] text-muted-foreground">
+              {options && (
+                <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <span className="flex items-center gap-1.5">
+                    <Truck className="size-4 stroke-[1.5] text-ember" /> Inside Dhaka {formatTaka(options.delivery.insideDhaka)}
+                  </span>
+                  <span>Outside Dhaka {formatTaka(options.delivery.outsideDhaka)}</span>
+                  {options.delivery.freeOver > 0 && <span>Free over {formatTaka(options.delivery.freeOver)}</span>}
                 </span>
-                <span>Outside Dhaka {formatTaka(options.delivery.outsideDhaka)}</span>
-                {options.delivery.freeOver > 0 && <span>Free over {formatTaka(options.delivery.freeOver)}</span>}
-              </p>
-            )}
+              )}
+              {addresses.length > 0 && (
+                <Link to="/account/addresses" className="accent-link text-graphite">
+                  Manage addresses
+                </Link>
+              )}
+            </div>
           </StepPanel>
 
           <StepPanel n={3} title="Payment" state="current">
@@ -405,9 +388,9 @@ function SignedInCheckout({ user, cart, options }: { user: User; cart: Cart; opt
           delivery={charge}
           footer={
             <>
-              <Button type="submit" form={FORM_ID} size="lg" className="w-full" disabled={cart.hasIssues || isSubmitting || !options}>
-                {isSubmitting ? <Loader2 className="animate-spin" /> : <Lock />}
-                {isSubmitting ? 'Placing your order…' : 'Place order'}
+              <Button type="submit" form={FORM_ID} size="lg" className="w-full" disabled={cart.hasIssues || placing || !options || book.isPending}>
+                {placing ? <Loader2 className="animate-spin" /> : <Lock />}
+                {placing ? 'Placing your order…' : 'Place order'}
               </Button>
               <p className="flex items-center justify-center gap-1.5 text-center text-[12px] text-muted-foreground">
                 <ShieldCheck className="size-3.5 stroke-[1.5]" />
@@ -418,6 +401,32 @@ function SignedInCheckout({ user, cart, options }: { user: User; cart: Cart; opt
         />
       </div>
     </div>
+  )
+}
+
+/** A selectable address card (radio). */
+function AddressChoice({ checked, onSelect, children }: { checked: boolean; onSelect: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={checked}
+      onClick={onSelect}
+      className={cn(
+        'relative flex min-h-24 flex-col gap-1 rounded-[15px] bg-white p-4 pr-10 text-left transition-shadow',
+        checked ? 'ring-[1.5px] ring-graphite' : 'hover:ring-1 hover:ring-border',
+      )}
+    >
+      {children}
+      <span
+        className={cn(
+          'absolute top-4 right-4 flex size-5 items-center justify-center rounded-full',
+          checked ? 'bg-graphite' : 'border border-border',
+        )}
+      >
+        {checked && <Check className="size-3 text-white" />}
+      </span>
+    </button>
   )
 }
 

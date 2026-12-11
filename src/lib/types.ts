@@ -210,6 +210,16 @@ export interface Order {
   updatedAt: string
 }
 
+/** An address in the customer's address book. */
+export interface SavedAddress extends Address {
+  id: string
+  /** e.g. "Home" or "Office". */
+  label: string | null
+  isDefault: boolean
+  createdAt: string
+  updatedAt: string
+}
+
 export interface DeliveryRates {
   insideDhaka: number
   outsideDhaka: number

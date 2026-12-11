@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, NavLink, Outlet, ScrollRestoration, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, ChevronDown, LogOut, Menu, Package, Search, ShoppingBag, User as UserIcon, X } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, LogOut, MapPin, Menu, Package, Search, ShoppingBag, User as UserIcon, X } from 'lucide-react'
 import { useAuth } from '@/lib/auth-context'
 import { useCart } from '@/lib/cart-context'
 import { catalogApi } from '@/lib/endpoints'
@@ -154,6 +154,7 @@ function AccountButton() {
           <AccountMenuItem to="/account" icon={<UserIcon />} label="My account" />
           <AccountMenuItem to="/cart" icon={<ShoppingBag />} label="Cart" badge={count > 0 ? String(count) : undefined} />
           <AccountMenuItem to="/account/orders" icon={<Package />} label="My orders" />
+          <AccountMenuItem to="/account/addresses" icon={<MapPin />} label="My addresses" />
         </div>
 
         <DropdownMenuSeparator className="mx-1 bg-border" />
