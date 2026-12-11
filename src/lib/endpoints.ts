@@ -141,6 +141,8 @@ export const ordersApi = {
   list: (page = 1, limit = 10) => api<Paginated<Order>>('/orders', { query: { page, limit }, auth: true }),
   get: (number: string) => api<{ order: Order }>(`/orders/${encodeURIComponent(number)}`, { auth: true }),
   cancel: (number: string) => api<{ order: Order }>(`/orders/${encodeURIComponent(number)}/cancel`, { method: 'POST', auth: true }),
+  /** The order's invoice as a PDF. */
+  invoice: (number: string) => api<Blob>(`/orders/${encodeURIComponent(number)}/invoice`, { auth: true, as: 'blob' }),
   /** What a coupon code takes off the current cart. 400 with detail field couponCode says why it can't be used. */
   checkCoupon: (code: string) =>
     api<{ coupon: CouponOffer; discount: number; subtotal: number }>('/orders/coupon', { method: 'POST', body: { code }, auth: true }),

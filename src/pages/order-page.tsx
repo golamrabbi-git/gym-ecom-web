@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { Link, Navigate, useLocation, useParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { ArrowLeft, Banknote, Check, Loader2, MapPin, Phone, Truck } from 'lucide-react'
-import { ApiError } from '@/lib/api'
+import { ArrowLeft, Banknote, Check, Download, Loader2, MapPin, Phone, Truck } from 'lucide-react'
+import { ApiError, showFile } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import { ordersApi } from '@/lib/endpoints'
 import { displayPhone, errorMessage, formatTaka } from '@/lib/format'
@@ -188,6 +188,7 @@ function OrderDetail() {
             {order.address.note && <p className="rounded-[15px] bg-white p-3 text-[13px] text-muted-foreground">“{order.address.note}”</p>}
           </div>
 
+          <InvoiceButton number={order.number} />
           {order.canCancel && <CancelOrder order={order} />}
         </aside>
       </div>
@@ -237,5 +238,26 @@ function CancelOrder({ order }: { order: Order }) {
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+  )
+}
+
+/** Saves the order's invoice (PDF). */
+function InvoiceButton({ number }: { number: string }) {
+  const [busy, setBusy] = useState(false)
+  const download = async () => {
+    setBusy(true)
+    try {
+      showFile(await ordersApi.invoice(number), `invoice-${number}.pdf`)
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Button variant="outline" onClick={() => void download()} disabled={busy}>
+      {busy ? <Loader2 className="animate-spin" /> : <Download />}
+      Download invoice
+    </Button>
   )
 }
