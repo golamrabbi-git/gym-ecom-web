@@ -201,6 +201,8 @@ export interface Order {
   subtotal: number
   deliveryCharge: number
   discount: number
+  /** The coupon behind the discount. */
+  coupon: { code: string; type: 'percent' | 'fixed'; value: number } | null
   total: number
   trackingNumber: string | null
   /** Each status the order reached, oldest first. */
@@ -232,4 +234,14 @@ export interface CheckoutOptions {
   paymentMethods: PaymentMethod[]
   /** Division -> its districts. */
   divisions: Record<string, string[]>
+}
+
+/** A coupon as the customer sees it at checkout. */
+export interface CouponOffer {
+  code: string
+  description: string | null
+  type: 'percent' | 'fixed'
+  value: number
+  maxDiscount: number | null
+  minSubtotal: number
 }

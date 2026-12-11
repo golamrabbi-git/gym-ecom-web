@@ -9,6 +9,7 @@ import type {
   CheckoutOptions,
   FilterOptions,
   MergeSkipReason,
+  CouponOffer,
   Order,
   Paginated,
   PaymentMethod,
@@ -126,8 +127,10 @@ export type PlaceOrderInput = (
   | { address: AddressInput; saveAddress?: boolean }
 ) & {
   paymentMethod?: PaymentMethod
-  /** The total the customer saw. If the delivery charge changed since, the API refuses (409 total_changed). */
+  /** The total the customer saw. If the delivery charge or discount changed since, the API refuses (409 total_changed). */
   expectedTotal?: number
+  /** Checked again when placing; a coupon that no longer applies is refused (409, detail field couponCode). */
+  couponCode?: string
 }
 
 export const ordersApi = {
@@ -138,6 +141,9 @@ export const ordersApi = {
   list: (page = 1, limit = 10) => api<Paginated<Order>>('/orders', { query: { page, limit }, auth: true }),
   get: (number: string) => api<{ order: Order }>(`/orders/${encodeURIComponent(number)}`, { auth: true }),
   cancel: (number: string) => api<{ order: Order }>(`/orders/${encodeURIComponent(number)}/cancel`, { method: 'POST', auth: true }),
+  /** What a coupon code takes off the current cart. 400 with detail field couponCode says why it can't be used. */
+  checkCoupon: (code: string) =>
+    api<{ coupon: CouponOffer; discount: number; subtotal: number }>('/orders/coupon', { method: 'POST', body: { code }, auth: true }),
 }
 
 // ---- Address book ----

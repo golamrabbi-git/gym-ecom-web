@@ -4,7 +4,7 @@ import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { AlertCircle, Banknote, Check, CreditCard, Loader2, Lock, MapPin, Plus, ShieldCheck, ShoppingBag, Truck } from 'lucide-react'
+import { AlertCircle, Banknote, Check, CreditCard, Loader2, Lock, MapPin, Plus, ShieldCheck, ShoppingBag, TicketPercent, Truck, X } from 'lucide-react'
 import { ApiError } from '@/lib/api'
 import {
   ADDRESS_FIELDS,
@@ -217,7 +217,19 @@ function SignedInCheckout({ user, cart }: { user: User; cart: Cart }) {
   const form = useForm<AddressFormValues>({ resolver: zodResolver(addressFormSchema), defaultValues: blankAddress(user) })
   const typedDistrict = useWatch({ control: form.control, name: 'district' })
   const district = selected ? selected.district : typedDistrict
-  const charge = options && district ? deliveryCharge(options.delivery, district, cart.subtotal) : null
+
+  // A coupon is checked against the current cart, and again whenever the subtotal changes.
+  const [couponCode, setCouponCode] = useState<string | null>(null)
+  const couponCheck = useQuery({
+    queryKey: ['coupon-check', couponCode, cart.subtotal],
+    queryFn: () => ordersApi.checkCoupon(couponCode!),
+    enabled: !!couponCode,
+    retry: false,
+  })
+  const coupon = couponCode && couponCheck.data ? couponCheck.data : null
+  const discount = coupon?.discount ?? 0
+  // Free delivery is judged on what the items cost after the discount (as the API does).
+  const charge = options && district ? deliveryCharge(options.delivery, district, cart.subtotal - discount) : null
 
   const place = async (body: PlaceOrderInput) => {
     setPlacing(true)
@@ -229,7 +241,16 @@ function SignedInCheckout({ user, cart }: { user: User; cart: Cart }) {
       if ('address' in body && body.saveAddress) void queryClient.invalidateQueries({ queryKey: ['addresses'] })
     } catch (err) {
       setPlacing(false)
-      const reason = err instanceof ApiError ? err.details.find((d) => d.field === 'cart' || d.field === 'total' || d.field === 'addressId') : undefined
+      const reason =
+        err instanceof ApiError
+          ? err.details.find((d) => d.field === 'cart' || d.field === 'total' || d.field === 'addressId' || d.field === 'couponCode')
+          : undefined
+      if (reason?.field === 'couponCode') {
+        // The coupon stopped applying (used up, expired...): show why next to it, without the discount.
+        void queryClient.invalidateQueries({ queryKey: ['coupon-check'] })
+        toast.error(reason.message)
+        return
+      }
       if (reason?.field === 'cart') {
         toast.error((err as ApiError).message)
         await queryClient.invalidateQueries({ queryKey: ['cart'] })
@@ -237,9 +258,10 @@ function SignedInCheckout({ user, cart }: { user: User; cart: Cart }) {
         return
       }
       if (reason?.field === 'total') {
-        // The delivery rates changed: show the new total and let the customer place it again.
+        // The delivery rates or the discount changed: show the new total and let the customer place it again.
         toast.error((err as ApiError).message)
         void queryClient.invalidateQueries({ queryKey: ['checkout-options'] })
+        void queryClient.invalidateQueries({ queryKey: ['coupon-check'] })
         return
       }
       if (reason?.field === 'addressId') {
@@ -257,15 +279,14 @@ function SignedInCheckout({ user, cart }: { user: User; cart: Cart }) {
   }
 
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
-    const expectedTotal = charge === null ? undefined : cart.subtotal + charge
+    const expectedTotal = charge === null ? undefined : cart.subtotal - discount + charge
+    const extra = { expectedTotal, ...(coupon && { couponCode: coupon.coupon.code }) }
     if (selected) {
       e.preventDefault()
-      void place({ addressId: selected.id, expectedTotal })
+      void place({ addressId: selected.id, ...extra })
       return
     }
-    void form.handleSubmit((values) =>
-      place({ address: toAddressInput(values), saveAddress: saveNew && !bookFull, expectedTotal }),
-    )(e)
+    void form.handleSubmit((values) => place({ address: toAddressInput(values), saveAddress: saveNew && !bookFull, ...extra }))(e)
   }
 
   const states: StepState[] = ['done', 'current', 'current']
@@ -386,9 +407,25 @@ function SignedInCheckout({ user, cart }: { user: User; cart: Cart }) {
         <Summary
           cart={cart}
           delivery={charge}
+          discount={discount}
+          coupon={
+            <CouponBox
+              applied={coupon ? { code: coupon.coupon.code, discount } : null}
+              checking={couponCheck.isFetching}
+              error={couponCode && couponCheck.isError ? errorMessage(couponCheck.error) : null}
+              onApply={setCouponCode}
+              onRemove={() => setCouponCode(null)}
+            />
+          }
           footer={
             <>
-              <Button type="submit" form={FORM_ID} size="lg" className="w-full" disabled={cart.hasIssues || placing || !options || book.isPending}>
+              <Button
+                type="submit"
+                form={FORM_ID}
+                size="lg"
+                className="w-full"
+                disabled={cart.hasIssues || placing || !options || book.isPending || (!!couponCode && couponCheck.isFetching)}
+              >
                 {placing ? <Loader2 className="animate-spin" /> : <Lock />}
                 {placing ? 'Placing your order…' : 'Place order'}
               </Button>
@@ -430,8 +467,81 @@ function AddressChoice({ checked, onSelect, children }: { checked: boolean; onSe
   )
 }
 
+/** The coupon field in the summary: type a code and apply it, or see the applied one with a remove button. */
+function CouponBox({
+  applied,
+  checking,
+  error,
+  onApply,
+  onRemove,
+}: {
+  applied: { code: string; discount: number } | null
+  checking: boolean
+  error: string | null
+  onApply: (code: string) => void
+  onRemove: () => void
+}) {
+  const [input, setInput] = useState('')
+  if (applied) {
+    return (
+      <div className="flex items-center gap-3 rounded-[15px] bg-accent px-4 py-3 text-[14px]">
+        <TicketPercent className="size-4 shrink-0 stroke-[1.5] text-ember" />
+        <span className="min-w-0 flex-1">
+          <span className="font-medium tracking-wide">{applied.code}</span>{' '}
+          <span className="text-muted-foreground">applied · you save {formatTaka(applied.discount)}</span>
+        </span>
+        <button type="button" onClick={onRemove} className="rounded-full p-1 text-muted-foreground hover:text-inkwell" aria-label={`Remove coupon ${applied.code}`}>
+          <X className="size-4" />
+        </button>
+      </div>
+    )
+  }
+  const apply = () => {
+    const code = input.trim().toUpperCase()
+    if (code) onApply(code)
+  }
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex gap-2">
+        <input
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => {
+            // Enter applies the code instead of placing the order.
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              apply()
+            }
+          }}
+          placeholder="Coupon code"
+          aria-label="Coupon code"
+          aria-invalid={!!error}
+          className="h-11 min-w-0 flex-1 rounded-full border border-border bg-white px-4 text-[14px] uppercase outline-none placeholder:normal-case focus-visible:border-graphite aria-invalid:border-destructive"
+        />
+        <Button type="button" variant="outline" className="h-11" onClick={apply} disabled={!input.trim() || checking}>
+          {checking && <Loader2 className="animate-spin" />}
+          Apply
+        </Button>
+      </div>
+      {error && <p className="px-1 text-[13px] text-destructive">{error}</p>}
+    </div>
+  )
+}
+
 /** The order summary on the right. `delivery` is null until a district is chosen. */
-function Summary({ cart, delivery, footer }: { cart: Cart; delivery: number | null; footer: ReactNode }) {
+function Summary({
+  cart,
+  delivery,
+  discount = 0,
+  coupon,
+  footer,
+}: {
+  cart: Cart
+  delivery: number | null
+  discount?: number
+  coupon?: ReactNode
+  footer: ReactNode
+}) {
   return (
     <aside className="flex flex-col gap-4 rounded-[20px] border border-graphite p-6 lg:sticky lg:top-24">
       <div className="flex items-baseline justify-between gap-3">
@@ -461,6 +571,8 @@ function Summary({ cart, delivery, footer }: { cart: Cart; delivery: number | nu
         ))}
       </ul>
 
+      {coupon}
+
       <dl className="flex flex-col gap-2 rounded-[15px] bg-muted p-4 text-[14px]">
         <div className="flex justify-between">
           <dt className="text-muted-foreground">Subtotal</dt>
@@ -472,13 +584,19 @@ function Summary({ cart, delivery, footer }: { cart: Cart; delivery: number | nu
             {delivery === null ? 'Choose a district' : delivery === 0 ? 'Free' : formatTaka(delivery)}
           </dd>
         </div>
+        {discount > 0 && (
+          <div className="flex justify-between">
+            <dt className="text-muted-foreground">Discount</dt>
+            <dd className="tabular-nums">−{formatTaka(discount)}</dd>
+          </div>
+        )}
         <div className="flex justify-between">
           <dt className="text-muted-foreground">Payment</dt>
           <dd>Cash on delivery</dd>
         </div>
         <div className="mt-1 flex items-baseline justify-between border-t border-border pt-3">
           <dt className="text-[16px] font-medium">Total</dt>
-          <dd className="text-[23px] leading-none font-light tracking-[-0.037em] tabular-nums">{formatTaka(cart.subtotal + (delivery ?? 0))}</dd>
+          <dd className="text-[23px] leading-none font-light tracking-[-0.037em] tabular-nums">{formatTaka(cart.subtotal - discount + (delivery ?? 0))}</dd>
         </div>
       </dl>
       {footer}

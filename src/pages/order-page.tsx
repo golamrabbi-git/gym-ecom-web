@@ -153,7 +153,7 @@ function OrderDetail() {
               </div>
               {order.discount > 0 && (
                 <div className="flex justify-between">
-                  <dt className="text-muted-foreground">Discount</dt>
+                  <dt className="text-muted-foreground">Discount{order.coupon && ` (${order.coupon.code})`}</dt>
                   <dd className="tabular-nums">−{formatTaka(order.discount)}</dd>
                 </div>
               )}
