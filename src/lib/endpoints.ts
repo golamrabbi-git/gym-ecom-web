@@ -1,13 +1,17 @@
 import { api } from './api'
 import type {
   AccessToken,
+  Address,
   Brand,
   Cart,
   CategoryDetail,
   CategoryNode,
+  CheckoutOptions,
   FilterOptions,
   MergeSkipReason,
+  Order,
   Paginated,
+  PaymentMethod,
   Product,
   ProductCard,
   ProductSort,
@@ -108,4 +112,21 @@ export const cartApi = {
   /** A guest's browser cart, checked against the catalog. Nothing is stored. */
   preview: (items: GuestLineInput[]) =>
     api<{ cart: Cart }>('/cart/preview', { method: 'POST', body: { items }, auth: false }),
+}
+
+// ---- Orders ----
+
+export type AddressInput = Omit<Address, 'division' | 'note'> & { note?: string }
+
+export const ordersApi = {
+  /** Delivery rates, payment methods and districts for the checkout form. */
+  checkoutOptions: () => api<CheckoutOptions>('/orders/checkout-options', { auth: false }),
+  /** Places the signed-in customer's cart as an order and empties the cart. */
+  place: (address: AddressInput, paymentMethod: PaymentMethod = 'cod') =>
+    api<{ order: Order }>('/orders', { method: 'POST', body: { address, paymentMethod }, auth: true }),
+  list: (page = 1, limit = 10) => api<Paginated<Order>>('/orders', { query: { page, limit }, auth: true }),
+  get: (number: string) => api<{ order: Order }>(`/orders/${encodeURIComponent(number)}`, { auth: true }),
+  /** The address of the latest order, to fill in checkout; null before the first order. */
+  lastAddress: () => api<{ address: Address | null }>('/orders/last-address', { auth: true }),
+  cancel: (number: string) => api<{ order: Order }>(`/orders/${encodeURIComponent(number)}/cancel`, { method: 'POST', auth: true }),
 }

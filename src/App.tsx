@@ -9,6 +9,8 @@ import { CheckoutPage } from '@/pages/checkout-page'
 import { HomePage } from '@/pages/home-page'
 import { LoginPage } from '@/pages/login-page'
 import { NotFoundPage } from '@/pages/not-found-page'
+import { OrderPage } from '@/pages/order-page'
+import { OrdersPage } from '@/pages/orders-page'
 import { ProductPage } from '@/pages/product-page'
 import { ProductsPage } from '@/pages/products-page'
 
@@ -26,6 +28,8 @@ const router = createBrowserRouter([
       { path: 'checkout', element: <CheckoutPage /> },
       { path: 'login', element: <LoginPage /> },
       { path: 'account', element: <AccountPage /> },
+      { path: 'account/orders', element: <OrdersPage /> },
+      { path: 'account/orders/:number', element: <OrderPage /> },
       { path: '*', element: <NotFoundPage /> },
     ],
   },

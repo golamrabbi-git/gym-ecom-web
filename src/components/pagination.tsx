@@ -6,13 +6,15 @@ interface Props {
   totalPages: number
   total: number
   onPageChange: (page: number) => void
+  /** What is being counted, singular. */
+  noun?: string
 }
 
-export function Pagination({ page, totalPages, total, onPageChange }: Props) {
+export function Pagination({ page, totalPages, total, onPageChange, noun = 'product' }: Props) {
   return (
     <div className="flex items-center justify-between gap-2 pt-4">
       <span className="text-[13px] text-muted-foreground">
-        {total} {total === 1 ? 'product' : 'products'}
+        {total} {total === 1 ? noun : `${noun}s`}
       </span>
       <div className="flex items-center gap-2">
         <Button variant="outline" size="icon-sm" disabled={page <= 1} onClick={() => onPageChange(page - 1)} aria-label="Previous page">

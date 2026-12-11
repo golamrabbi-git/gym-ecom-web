@@ -10,7 +10,6 @@ import { useCart } from '@/lib/cart-context'
 import { authApi, type ProfileInput } from '@/lib/endpoints'
 import { displayPhone, errorMessage, fieldErrors, initials } from '@/lib/format'
 import type { User } from '@/lib/types'
-import { cn } from '@/lib/utils'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -217,7 +216,7 @@ function Account({ user }: { user: User }) {
             title="Your cart"
             note={count === 0 ? 'Empty' : `${count} ${count === 1 ? 'item' : 'items'}`}
           />
-          <Shortcut icon={<Package className="size-5 stroke-[1.5]" />} title="Orders" note="Your orders will appear here once ordering opens." soon />
+          <Shortcut to="/account/orders" icon={<Package className="size-5 stroke-[1.5]" />} title="My orders" note="Follow your orders and see past ones" />
           <Shortcut to="/products" icon={<Store className="size-5 stroke-[1.5]" />} title="Continue shopping" note="Protein, creatine and more" />
         </aside>
       </div>
@@ -225,35 +224,22 @@ function Account({ user }: { user: User }) {
   )
 }
 
-function Shortcut({ to, icon, title, note, soon }: { to?: string; icon: ReactNode; title: string; note: string; soon?: boolean }) {
+function Shortcut({ to, icon, title, note }: { to: string; icon: ReactNode; title: string; note: string }) {
   const body = (
     <>
-      <span
-        className={cn(
-          'flex size-11 shrink-0 items-center justify-center rounded-full bg-white text-graphite transition-colors duration-300',
-          to && 'group-hover:bg-ember',
-        )}
-      >
+      <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-white text-graphite transition-colors duration-300 group-hover:bg-ember">
         {icon}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex items-center gap-2 text-[16px] font-medium tracking-[-0.022em] text-inkwell">
-          {title}
-          {soon && <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-muted-foreground">Soon</span>}
-        </span>
+        <span className="text-[16px] font-medium tracking-[-0.022em] text-inkwell">{title}</span>
         <span className="text-[13px] text-muted-foreground">{note}</span>
       </span>
-      {to && (
-        <ArrowUpRight className="size-4 shrink-0 stroke-[1.5] text-muted-foreground transition-all duration-300 group-hover:rotate-45 group-hover:text-graphite" />
-      )}
+      <ArrowUpRight className="size-4 shrink-0 stroke-[1.5] text-muted-foreground transition-all duration-300 group-hover:rotate-45 group-hover:text-graphite" />
     </>
   )
-  const base = 'group flex items-center gap-4 rounded-[20px] bg-muted p-4'
-  return to ? (
-    <Link to={to} className={cn(base, 'transition-colors duration-300 hover:bg-accent')}>
+  return (
+    <Link to={to} className="group flex items-center gap-4 rounded-[20px] bg-muted p-4 transition-colors duration-300 hover:bg-accent">
       {body}
     </Link>
-  ) : (
-    <div className={cn(base, 'opacity-80')}>{body}</div>
   )
 }

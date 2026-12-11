@@ -153,7 +153,7 @@ function AccountButton() {
         <div className="flex flex-col gap-0.5 py-2">
           <AccountMenuItem to="/account" icon={<UserIcon />} label="My account" />
           <AccountMenuItem to="/cart" icon={<ShoppingBag />} label="Cart" badge={count > 0 ? String(count) : undefined} />
-          <AccountMenuItem to="/checkout" icon={<Package />} label="Checkout" />
+          <AccountMenuItem to="/account/orders" icon={<Package />} label="My orders" />
         </div>
 
         <DropdownMenuSeparator className="mx-1 bg-border" />

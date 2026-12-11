@@ -157,3 +157,69 @@ export interface Cart {
 }
 
 export type MergeSkipReason = 'unavailable' | 'out_of_stock' | 'quantity_reduced' | 'cart_full'
+
+// ---- Orders ----
+
+export type OrderStatus = 'pending' | 'confirmed' | 'processing' | 'shipped' | 'delivered' | 'cancelled' | 'returned'
+export type PaymentStatus = 'unpaid' | 'paid' | 'refunded'
+export type PaymentMethod = 'cod'
+
+export interface Address {
+  name: string
+  phone: string
+  division: string
+  district: string
+  area: string
+  street: string
+  note: string | null
+}
+
+/** One line of a placed order: a copy of the product as it was bought. */
+export interface OrderItem {
+  productId: string
+  variantId: string
+  title: string
+  slug: string
+  image: string | null
+  sku: string
+  weight: string
+  flavour: string
+  unitPrice: number
+  compareAtPrice: number | null
+  quantity: number
+  lineTotal: number
+}
+
+export interface Order {
+  number: string
+  status: OrderStatus
+  paymentStatus: PaymentStatus
+  paymentMethod: PaymentMethod
+  items: OrderItem[]
+  itemCount: number
+  address: Address
+  subtotal: number
+  deliveryCharge: number
+  discount: number
+  total: number
+  trackingNumber: string | null
+  /** Each status the order reached, oldest first. */
+  timeline: { status: OrderStatus; at: string }[]
+  canCancel: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DeliveryRates {
+  insideDhaka: number
+  outsideDhaka: number
+  /** Subtotal from which delivery is free; 0 = never. */
+  freeOver: number
+}
+
+export interface CheckoutOptions {
+  delivery: DeliveryRates
+  paymentMethods: PaymentMethod[]
+  /** Division -> its districts. */
+  divisions: Record<string, string[]>
+}
